@@ -5,6 +5,7 @@ import pytest
 from nonmodal.cli import (
   flux_config_from_args,
   kreiss_config_from_args,
+  optimal_config_from_args,
   parse_args,
   plot_config_from_args,
   pseudomode_config_from_args,
@@ -14,9 +15,16 @@ from nonmodal.config import (
   DEFAULT_CURVE_POINTS,
   DEFAULT_CURVE_TAU_MAX,
   DEFAULT_CURVE_TAU_MIN,
+  DEFAULT_EQUILIBRIUM,
   DEFAULT_MESH_FILE,
+  DEFAULT_MODEL_THREADS,
+  DEFAULT_NEWTON_TOL,
+  DEFAULT_OPT_INITIAL_ANGLE,
+  DEFAULT_OPT_MAX_ITERATIONS,
+  DEFAULT_OPT_TOLERANCE,
   FluxConfig,
   KreissConfig,
+  OptimalConfig,
   PlotConfig,
   PseudomodeConfig,
   RunConfig,
@@ -325,6 +333,78 @@ def test_flux_rejects_out_of_range_values(flags: list[str], message: str) -> Non
     _flux(*flags)
 
 
+# --- optimal --------------------------------------------------------------
+
+_OPT_REQUIRED = ('--target-tau', '0.44', '--amplitude', '0.1', '--advance-dt', '6.79e-9')
+
+
+def _optimal(*extra: str) -> OptimalConfig:
+  return optimal_config_from_args(parse_args(['optimal', *_OPT_REQUIRED, *extra]))
+
+
+def test_optimal_needs_target_amplitude_and_timestep() -> None:
+  for missing in range(3):
+    flags = [f for i, f in enumerate(_OPT_REQUIRED) if i // 2 != missing]
+    with pytest.raises(SystemExit):
+      parse_args(['optimal', *flags])
+
+
+def test_optimal_defaults_are_fully_resolved() -> None:
+  config = _optimal()
+  assert (config.target_tau, config.amplitude, config.advance_dt) == (0.44, 0.1, 6.79e-9)
+  assert config.max_iterations == DEFAULT_OPT_MAX_ITERATIONS
+  assert config.tolerance == pytest.approx(DEFAULT_OPT_TOLERANCE)
+  assert config.initial_angle == pytest.approx(DEFAULT_OPT_INITIAL_ANGLE)
+  assert (config.start, config.random_seed, config.conjugate) == ('linear', 0, True)
+  assert config.newton_tol == pytest.approx(DEFAULT_NEWTON_TOL)
+  assert config.model_threads == DEFAULT_MODEL_THREADS
+  assert (config.equilibrium, config.xml_file) == (DEFAULT_EQUILIBRIUM, '')
+  assert config.output_dir == 'optimal'
+  assert all(getattr(config, f) is not None for f in config.__dataclass_fields__)
+
+
+def test_every_optimal_flag_reaches_its_field() -> None:
+  config = _optimal(
+    '--max-iterations', '7', '--tolerance', '1e-4', '--initial-angle', '0.2',
+    '--start', 'random', '--random-seed', '3', '--steepest', '--newton-tol', '1e-7',
+    '--model-threads', '4', '--equilibrium', 'eq.rst', '--xml-file', 'x.xml',
+    '--jacobian', 'j.h5', '--massmat', 'm.h5', '--timestep', '2e-7', '--cache-dir', 'cache',
+    '--output-dir', 'out', '--run-tag', 'r', '--case-tag', 'c',
+    '--stiffmat', 's.h5', '--resolution-cutoff', '0.2')
+  assert (config.max_iterations, config.tolerance, config.initial_angle) == (7, 1e-4, 0.2)
+  assert (config.start, config.random_seed, config.conjugate) == ('random', 3, False)
+  assert (config.newton_tol, config.model_threads) == (1e-7, 4)
+  assert (config.equilibrium, config.xml_file) == ('eq.rst', 'x.xml')
+  assert (config.jacobian, config.massmat, config.timestep) == ('j.h5', 'm.h5', 2e-7)
+  assert (config.cache_dir, config.output_dir) == ('cache', 'out')
+  assert (config.run_tag, config.case_tag) == ('r', 'c')
+  assert (config.stiffmat, config.resolution_cutoff, config.all_modes) == ('s.h5', 0.2, False)
+  assert _optimal('--all-modes').all_modes
+
+
+@pytest.mark.parametrize(
+  ('flags', 'message'),
+  [
+    (['--target-tau', '0'], 'target-tau must be positive'),
+    (['--amplitude', '-1'], 'amplitude must be positive'),
+    (['--advance-dt', '0'], 'advance-dt must be positive'),
+    (['--max-iterations', '-1'], 'max-iterations must be >= 0'),
+    (['--tolerance', '0'], 'tolerance must be positive'),
+    (['--initial-angle', '2'], r'initial-angle must be in \(0, pi/2\]'),
+    (['--newton-tol', '0'], 'newton-tol must be positive'),
+    (['--model-threads', '0'], 'model-threads must be >= 1'),
+  ],
+)
+def test_optimal_rejects_out_of_range_values(flags: list[str], message: str) -> None:
+  with pytest.raises(ValueError, match=message):
+    _optimal(*flags)
+
+
+def test_random_seed_without_random_start_is_rejected() -> None:
+  with pytest.raises(ValueError, match='--random-seed only seeds --start random'):
+    _optimal('--random-seed', '1')
+
+
 # --- subspace restriction ---------------------------------------------------
 
 
@@ -334,6 +414,7 @@ _COMPUTE = {
                  ('--at', '1+1j')),
   'kreiss': (_kreiss, ()),
   'flux': (_flux, ()),
+  'optimal': (_optimal, ()),
 }
 
 

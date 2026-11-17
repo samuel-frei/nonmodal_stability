@@ -24,6 +24,7 @@ the dynamics mass, where OFT's equations put it; this is the plain L2 norm.
 * `field_scale_vector` -- `s_f` for each of the seven field blocks.
 * `norm_matrix` -- the reduced `N`, assembled exactly like the dynamics mass.
 * `weighted_operator` -- `B = R L R^-1` without forming an inverse.
+* `scaled_l2_matrix` -- its sparse norm matrix `N`, for code that needs no factor.
 * `scaled_l2_norm` -- the scaled L2 norm of an export, read from its deck.
 """
 
@@ -149,6 +150,22 @@ def weighted_operator(
   return np.ascontiguousarray(np.asarray(transposed, dtype=np.float64).T)
 
 
+def scaled_l2_matrix(
+  jacobian_path: str,
+  massmat_path: str,
+  keep_global: NDArray[np.bool_],
+) -> tuple[Any, tuple[float, ...]]:
+  """The reduced, sparse norm matrix `N` of an export and its per-field scales."""
+  deck = find_input_deck(jacobian_path)
+  per_field = field_scale_vector(read_field_scales(deck))
+  print('scaled L2 norm, field scales: ' + ', '.join(
+    f'{name}={scale:.4g}' for name, scale in zip(FIELD_NAMES, per_field, strict=True)),
+    flush=True)
+  layout = HDF5Matrix(jacobian_path, '/jacobian')
+  mass = HDF5Matrix(massmat_path, '/massmat')
+  return norm_matrix(mass.csr_rep, per_field, layout, keep_global), per_field
+
+
 def scaled_l2_norm(
   jacobian_path: str,
   massmat_path: str,
@@ -158,17 +175,7 @@ def scaled_l2_norm(
 
   Cheap next to the factorisation it feeds, so it is rebuilt rather than cached.
   """
-  deck = find_input_deck(jacobian_path)
-  scales = read_field_scales(deck)
-  per_field = field_scale_vector(scales)
-  print('scaled L2 norm, field scales: ' + ', '.join(
-    f'{name}={scale:.4g}' for name, scale in zip(FIELD_NAMES, per_field, strict=True)),
-    flush=True)
-
-  layout = HDF5Matrix(jacobian_path, '/jacobian')
-  mass = HDF5Matrix(massmat_path, '/massmat')
-  matrix = norm_matrix(mass.csr_rep, per_field, layout, keep_global)
-  del layout, mass
+  matrix, per_field = scaled_l2_matrix(jacobian_path, massmat_path, keep_global)
   factor = np.asarray(scipy.linalg.cholesky(matrix.toarray(), lower=False), dtype=np.float64)
 
   return Norm(

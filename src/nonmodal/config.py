@@ -8,9 +8,11 @@ run fails before any matrix is loaded.
 * `PseudomodeConfig` -- everything `nonmodal pseudomode` needs.
 * `KreissConfig` -- everything `nonmodal kreiss` needs.
 * `FluxConfig` -- everything `nonmodal flux` needs.
+* `OptimalConfig` -- everything `nonmodal optimal` needs.
 * `PlotConfig` -- everything `nonmodal plot` needs.
 """
 
+import math
 from dataclasses import dataclass, field
 
 from .kreiss import DEFAULT_AXIS_POINTS, DEFAULT_OFFAXIS_X, DEFAULT_OFFAXIS_Y
@@ -204,6 +206,86 @@ class FluxConfig:
       raise ValueError('curve-points must be >= 2')
     if self.harmonic < 1:
       raise ValueError('harmonic must be >= 1')
+    if self.timestep <= 0.0:
+      raise ValueError('timestep must be positive')
+    if not 0.0 < self.resolution_cutoff <= 1.0:
+      raise ValueError('resolution-cutoff must be in (0, 1]')
+
+
+#: Defaults of `nonmodal optimal`.
+DEFAULT_OPT_MAX_ITERATIONS = 20
+DEFAULT_OPT_TOLERANCE = 1e-3
+DEFAULT_OPT_INITIAL_ANGLE = 0.05
+DEFAULT_NEWTON_TOL = 1e-9
+DEFAULT_MODEL_THREADS = 8
+DEFAULT_EQUILIBRIUM = './xmhd2d_eq.rst'
+OPTIMAL_STARTS = ('linear', 'random')
+
+
+@dataclass(frozen=True)
+class OptimalConfig:
+  """Everything `nonmodal optimal` needs.
+
+  The nonlinear model is advanced in-process by the OFT fork's Python interface,
+  built from the deck beside the Jacobian, from the equilibrium restart. The
+  target time is in Alfven times; the step count is the nearest integer number of
+  `advance_dt` steps, and the time actually reached is recorded.
+  """
+
+  #: Time at which the perturbation energy is maximised [tau_A].
+  target_tau: float = 0.0
+  #: Initial perturbation size, in the scaled L2 norm (1 ~ 22% RMS on the 20x6z box).
+  amplitude: float = 0.0
+  #: Timestep of the nonlinear advance [s]; need not equal the export's.
+  advance_dt: float = 0.0
+  max_iterations: int = DEFAULT_OPT_MAX_ITERATIONS
+  #: Stop when |g_t|/|g|, the sine of the angle between control and gradient, is below this.
+  tolerance: float = DEFAULT_OPT_TOLERANCE
+  #: First rotation angle on the sphere [rad]; adapted after every step.
+  initial_angle: float = DEFAULT_OPT_INITIAL_ANGLE
+  #: 'linear' starts from the linear optimal of the same steps, 'random' from a random control.
+  start: str = 'linear'
+  random_seed: int = 0
+  #: Polak-Ribiere conjugate directions; False is plain steepest ascent.
+  conjugate: bool = True
+  #: Absolute Newton tolerance of every step.
+  newton_tol: float = DEFAULT_NEWTON_TOL
+  #: OpenMP threads of the model (it runs in this process).
+  model_threads: int = DEFAULT_MODEL_THREADS
+  #: Restart file holding the full unperturbed state.
+  equilibrium: str = DEFAULT_EQUILIBRIUM
+  #: XML preconditioner definition; '' looks for oft_in.xml beside the deck.
+  xml_file: str = ''
+  jacobian: str = './lin_ops.h5'
+  massmat: str = './mass_mat.h5'
+  cache_dir: str = '.'
+  output_dir: str = 'optimal'
+  timestep: float = DEFAULT_TIMESTEP
+  stiffmat: str = './stiff_mat.h5'
+  resolution_cutoff: float = DEFAULT_RESOLUTION_CUTOFF
+  all_modes: bool = False
+  run_tag: str = ''
+  case_tag: str = ''
+
+  def __post_init__(self) -> None:
+    if self.target_tau <= 0.0:
+      raise ValueError('target-tau must be positive')
+    if self.amplitude <= 0.0:
+      raise ValueError('amplitude must be positive')
+    if self.advance_dt <= 0.0:
+      raise ValueError('advance-dt must be positive')
+    if self.max_iterations < 0:
+      raise ValueError('max-iterations must be >= 0')
+    if self.tolerance <= 0.0:
+      raise ValueError('tolerance must be positive')
+    if not 0.0 < self.initial_angle <= 0.5 * math.pi:
+      raise ValueError('initial-angle must be in (0, pi/2]')
+    if self.start not in OPTIMAL_STARTS:
+      raise ValueError(f'start must be one of {OPTIMAL_STARTS}')
+    if self.newton_tol <= 0.0:
+      raise ValueError('newton-tol must be positive')
+    if self.model_threads < 1:
+      raise ValueError('model-threads must be >= 1')
     if self.timestep <= 0.0:
       raise ValueError('timestep must be positive')
     if not 0.0 < self.resolution_cutoff <= 1.0:

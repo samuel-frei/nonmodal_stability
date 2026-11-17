@@ -63,7 +63,8 @@ disallow_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
 
-# numba and plotly ship no type stubs; h5py's are partial.
+# numba and plotly ship no type stubs; h5py's are partial. OpenFUSIONToolkit (the
+# OFT fork's Python package, used by `nonmodal optimal`) is not installed here at all.
 [[tool.mypy.overrides]]
-module = ["numba.*", "plotly.*", "h5py.*"]
+module = ["numba.*", "plotly.*", "h5py.*", "OpenFUSIONToolkit.*"]
 ignore_missing_imports = true

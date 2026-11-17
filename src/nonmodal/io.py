@@ -36,6 +36,8 @@ PSEUDOMODE_FILE = 'pseudomodes.json'
 EIGENMODE_FILE = 'eigenmodes.json'
 KREISS_FILE = 'kreiss.json'
 FLUX_FILE = 'flux.json'
+OPTIMAL_FILE = 'optimal.json'
+OPTIMAL_ARRAYS_FILE = 'optimal_arrays.npz'
 #: Gain curve and per-seed forward predictions, in seconds and tau_A.
 FLUX_ARRAYS_FILE = 'flux_curves.npz'
 #: What the sampled operator is; eigenvalues and z are growth rates in 1/s.
@@ -158,6 +160,16 @@ def write_flux(output_dir: str, payload: dict[str, Any]) -> None:
 def read_flux(output_dir: str) -> dict[str, Any]:
   """Read back the flux sidecar."""
   return _read_json(output_dir, FLUX_FILE)
+
+
+def write_optimal(output_dir: str, payload: dict[str, Any]) -> None:
+  """Persist a nonlinear optimisation: gains, history, files and provenance."""
+  _write_json(output_dir, OPTIMAL_FILE, payload, 'optimal result')
+
+
+def read_optimal(output_dir: str) -> dict[str, Any]:
+  """Read back the optimal-IC sidecar."""
+  return _read_json(output_dir, OPTIMAL_FILE)
 
 
 def save_samples(

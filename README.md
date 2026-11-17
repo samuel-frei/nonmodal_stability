@@ -124,6 +124,12 @@ uv run nonmodal kreiss --nprocs 32
 uv run nonmodal flux --target-tau 10 --target-tau 30
 ```
 
+```bash
+# Nonlinear optimal initial condition: maximise energy growth at finite amplitude
+# (needs the OFT fork's Python package on PYTHONPATH; see below):
+uv run nonmodal optimal --target-tau 0.44 --amplitude 0.1 --advance-dt 6.79e-9
+```
+
 `python -m nonmodal` works identically. `cases/harris_linear_20x6z/ps1.sbatch` runs
 both steps as one SLURM job: submit it from the directory holding the exports, and
 set `NONMODAL_REPO` if this checkout is not the one it should use.
@@ -187,6 +193,37 @@ peak, each seed's gain and predicted peak), `flux_curves.npz` (`G(t)` and each
 seed's forward prediction of `F(t)` and `||u(t)||_N`), and `seeds/xmhd2d_*.rst`,
 one unit-norm seed per `--target-tau`, ready for OFT's `init_rst`. DOF positions
 come from OFT's plot file (`--mesh-file`, default `./all/oft_xdmf.0001.h5`).
+
+### Nonlinear optimal initial conditions
+
+`nonmodal optimal` maximises the energy growth of a finite-amplitude perturbation
+under the full nonlinear equations, by direct-adjoint looping. The gain is
+
+    G(a) = ||u(T; u_eq + d) - u(T; u_eq)||_N^2 / A^2,    ||d||_N = A,
+
+the perturbation's scaled-L2 energy at `T` against a baseline run from the
+unperturbed state (the resistive equilibrium drifts on its own), per unit initial
+energy. The perturbation lives in the resolved subspace, as a real basis that is
+orthonormal in the norm, so the constraint is a sphere. Each iteration runs the
+model forward, then the exact discrete adjoint of its backward-Euler Newton steps
+(one sparse LU of `J^T` per step) for the gradient, then rotates along the sphere
+(Riemannian conjugate gradient, with the step from a parabola through the exact
+slope). It starts from the linear optimal of the same steps, which it reduces to as
+`A -> 0`.
+
+The model runs in-process through the Python interface on the `nonmodal-optimal`
+branch of the OFT fork (`OpenFUSIONToolkit.MUG.XMHD2D`), built from the deck beside
+the Jacobian. Put the build's `python/` directory on `PYTHONPATH`. `--advance-dt`
+is the nonlinear timestep and need not equal the export's `dt`; the step count is
+the nearest whole number of steps to `--target-tau`. Cost on 20x6z (15540 unknowns,
+8 threads): ~0.14 s per forward step and ~0.9 s per adjoint step.
+
+Outputs in `--output-dir` (default `optimal/`): `optimal.json` (linear gain, start
+and optimal gains, overlap with the linear optimal, iteration history, timings,
+model and norm), `optimal_arrays.npz` (gain curves in time for the linear
+prediction, the start and the optimum; the controls), and `seeds/xmhd2d_00000.rst`
+(the optimum) and `xmhd2d_00001.rst` (the linear optimal) at unit norm. Run them in
+OFT with `init_rst_pert=T` and `init_rst_scale` equal to the amplitude.
 
 ### Pseudomodes
 

@@ -22,7 +22,14 @@ from .adapters import (
   read_field_scales,
   read_physical_scales,
 )
-from .config import FluxConfig, KreissConfig, PlotConfig, PseudomodeConfig, RunConfig
+from .config import (
+  FluxConfig,
+  KreissConfig,
+  OptimalConfig,
+  PlotConfig,
+  PseudomodeConfig,
+  RunConfig,
+)
 from .fields import build_reduction_mapping, write_restart_modes
 from .flux import (
   adjoint_vector,
@@ -34,6 +41,7 @@ from .flux import (
 from .io import (
   FLUX_ARRAYS_FILE,
   OPERATOR_DESCRIPTION,
+  OPTIMAL_ARRAYS_FILE,
   build_metadata,
   load_samples,
   save_samples,
@@ -42,10 +50,11 @@ from .io import (
   write_flux,
   write_kreiss,
   write_metadata,
+  write_optimal,
   write_pseudomodes,
 )
 from .kreiss import kreiss_constant
-from .norm import Norm, scaled_l2_norm
+from .norm import Norm, scaled_l2_matrix, scaled_l2_norm
 from .operator import (
   load_or_compute_generator,
   load_or_compute_schur,
@@ -53,6 +62,7 @@ from .operator import (
   spectrum_from_schur,
   write_eigenmode_restarts,
 )
+from .optimal import EnergyGrowth, linear_optimal, maximise, subspace_basis
 from .plotting import (
   _normalize_html_name,
   _split_plot_output_names,
@@ -172,7 +182,7 @@ def run_pipeline(config: RunConfig) -> None:
     subspace=subspace.describe()))
 
 
-_Compute = RunConfig | PseudomodeConfig | KreissConfig | FluxConfig
+_Compute = RunConfig | PseudomodeConfig | KreissConfig | FluxConfig | OptimalConfig
 
 
 def _resolution_cached(
@@ -421,6 +431,125 @@ def flux_run(config: FluxConfig) -> dict[str, Any]:
     'seeds': seed_records,
   }
   write_flux(config.output_dir, payload)
+  return payload
+
+
+def optimal_run(config: OptimalConfig) -> dict[str, Any]:
+  """Nonlinear optimal initial condition: maximise perturbation energy at a target time."""
+  from .dynamics import XMHD2DDynamics  # noqa: PLC0415 -- needs the OFT fork's Python package
+
+  started = datetime.now(UTC)
+  nr_local, keep_global = build_reduction_mapping(config.jacobian)
+  os.makedirs(config.output_dir, exist_ok=True)
+  scales = _physical_scales(config.jacobian)
+  tau_a = float(scales['alfven_time_s'])
+  nsteps = max(1, round(config.target_tau * tau_a / config.advance_dt))
+  target_s = nsteps * config.advance_dt
+  print(f'target: {nsteps} steps of {config.advance_dt:.4g} s = {target_s:.4g} s = '
+        f'{target_s / tau_a:.4g} tau_A (asked {config.target_tau:g})', flush=True)
+
+  # The control space: the resolved subspace, as a real basis orthonormal in the norm.
+  generator = load_or_compute_generator(
+    config.jacobian, config.massmat, keep_global, config.cache_dir, config.timestep)
+  norm = scaled_l2_norm(config.jacobian, config.massmat, keep_global)
+  schur_t, schur_z = load_or_compute_schur_vectors(generator, config.cache_dir, norm)
+  del generator
+  schur_t, schur_z, subspace = _restrict(config, schur_t, schur_z, norm, keep_global)
+  q, basis = subspace_basis(schur_z, norm.to_basis)
+  linear = linear_optimal(schur_t, schur_z, q, config.advance_dt, nsteps)
+  del schur_t, schur_z, q
+  print(f'control space: {basis.shape[1]} dimensions; linear optimal over {nsteps} '
+        f'backward-Euler steps: G = {linear.gain:.6g} (second singular value^2 '
+        f'{linear.second_gain:.6g})', flush=True)
+  norm_sparse, _ = scaled_l2_matrix(config.jacobian, config.massmat, keep_global)
+
+  deck = find_input_deck(config.jacobian)
+  dynamics = XMHD2DDynamics(
+    deck, config.advance_dt, config.model_threads, config.newton_tol,
+    xml_file=config.xml_file or None, layout_jacobian=config.jacobian)
+  equilibrium = dynamics.load_restart(config.equilibrium)
+  kept = np.flatnonzero(keep_global)
+  objective = EnergyGrowth(dynamics, equilibrium, nsteps, kept, norm_sparse, basis,
+                           config.amplitude, log=lambda m: print(m, flush=True))
+  print(f'baseline: {nsteps} steps in {dynamics.advance_seconds:.1f} s', flush=True)
+
+  if config.start == 'linear':
+    start = linear.control
+  else:
+    start = np.random.default_rng(config.random_seed).standard_normal(objective.dimension)
+  result = maximise(objective, start, config.max_iterations, config.tolerance,
+                    config.initial_angle, conjugate=config.conjugate,
+                    log=lambda m: print(m, flush=True))
+  print(f'finished ({result.reason}): G = {result.best.gain:.6g} against linear '
+        f'{linear.gain:.6g} (start {result.start.gain:.6g}); {objective.forward_runs} forward '
+        f'and {objective.adjoint_runs} adjoint runs', flush=True)
+
+  # Seeds: unit-norm perturbations, scaled by init_rst_scale = amplitude in OFT runs.
+  final_unit = basis @ (result.best.control / config.amplitude)
+  linear_unit = basis @ linear.control
+  seed_dir = os.path.join(config.output_dir, 'seeds')
+  paths = write_restart_modes(
+    np.column_stack([final_unit, linear_unit]).astype(np.complex128),
+    keep_global, nr_local, seed_dir, phases=1)
+  overlap = float(abs(result.best.control @ linear.control) / config.amplitude)
+  times = np.arange(nsteps + 1) * config.advance_dt
+  np.savez(
+    os.path.join(config.output_dir, OPTIMAL_ARRAYS_FILE),
+    t_s=times, t_tau=times / tau_a,
+    gain_linear_prediction=linear.gain_curve,
+    gain_start=result.start.gain_curve, gain_optimal=result.best.gain_curve,
+    control_optimal=result.best.control / config.amplitude, control_linear=linear.control,
+    history_gain=np.array([h.gain for h in result.history]),
+    history_residual=np.array([h.residual for h in result.history]),
+  )
+  payload: dict[str, Any] = {
+    'created_utc': started.isoformat(timespec='seconds').replace('+00:00', 'Z'),
+    'finished_utc': datetime.now(UTC).isoformat(timespec='seconds').replace('+00:00', 'Z'),
+    'hostname': socket.gethostname(),
+    'cwd': os.getcwd(),
+    'slurm_job_id': os.environ.get('SLURM_JOB_ID', ''),
+    'run_tag': config.run_tag,
+    'case_tag': config.case_tag,
+    'inputs': {
+      'jacobian': os.path.abspath(config.jacobian),
+      'massmat': os.path.abspath(config.massmat),
+      'equilibrium': os.path.abspath(config.equilibrium),
+      'cache_dir': os.path.abspath(config.cache_dir),
+    },
+    'model': dynamics.describe(),
+    'norm': norm.describe(),
+    'subspace': subspace.describe(),
+    'physical_scales': scales,
+    'method': 'direct-adjoint looping: exact discrete adjoint of the backward-Euler '
+              'Newton steps, Riemannian conjugate-gradient ascent on the sphere of '
+              'initial perturbations; gain = ||u(T) - u_base(T)||_N^2 / A^2',
+    'target_tau_A': float(target_s / tau_a),
+    'target_s': float(target_s),
+    'nsteps': int(nsteps),
+    'amplitude': float(config.amplitude),
+    'start': config.start,
+    'linear_gain': linear.gain,
+    'linear_second_gain': linear.second_gain,
+    'start_gain': result.start.gain,
+    'optimal_gain': result.best.gain,
+    'overlap_with_linear_optimal': overlap,
+    'converged': result.converged,
+    'stop_reason': result.reason,
+    'forward_runs': objective.forward_runs,
+    'adjoint_runs': objective.adjoint_runs,
+    'seconds_advancing': dynamics.advance_seconds,
+    'seconds_assembling_jacobians': dynamics.jacobian_seconds,
+    'history': [h.describe() for h in result.history],
+    'arrays': OPTIMAL_ARRAYS_FILE,
+    'seeds': {
+      'optimal': os.path.relpath(paths[0], config.output_dir),
+      'linear_optimal': os.path.relpath(paths[1], config.output_dir),
+      'note': 'perturbations of unit scaled-L2 norm; run with init_rst_pert=T and '
+              'init_rst_scale = amplitude to reproduce',
+    },
+  }
+  write_optimal(config.output_dir, payload)
+  print(f'overlap with the linear optimal: {overlap:.4f}; wrote {config.output_dir}', flush=True)
   return payload
 
 

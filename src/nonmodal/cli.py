@@ -1,15 +1,16 @@
 """Command-line interface.
 
-Five subcommands, because their requirements differ: `run` and `kreiss` need
+Six subcommands, because their requirements differ: `run` and `kreiss` need
 the HDF5 matrices and a machine with cores, `pseudomode` and `flux` need the
-operator but not the cores, `plot` needs only a finished output directory. This is the only module
-that touches `argparse.Namespace`. A flag that cannot take effect in the given
-mode raises rather than being ignored.
+operator but not the cores, `optimal` also runs the nonlinear model in-process
+(the OFT fork's Python package), `plot` needs only a finished output directory.
+This is the only module that touches `argparse.Namespace`. A flag that cannot
+take effect in the given mode raises rather than being ignored.
 
 * `build_parser` / `parse_args` -- the argparse surface.
 * `run_config_from_args` / `pseudomode_config_from_args` /
   `kreiss_config_from_args` / `flux_config_from_args` /
-  `plot_config_from_args` -- resolve a `Namespace`
+  `optimal_config_from_args` / `plot_config_from_args` -- resolve a `Namespace`
   into a frozen config.
 * `main` -- console entry point; dispatches to `pipeline`.
 """
@@ -20,21 +21,36 @@ from .config import (
   DEFAULT_CURVE_POINTS,
   DEFAULT_CURVE_TAU_MAX,
   DEFAULT_CURVE_TAU_MIN,
+  DEFAULT_EQUILIBRIUM,
   DEFAULT_MESH_FILE,
   DEFAULT_MIN_LEVEL,
   DEFAULT_MODE_DIR,
+  DEFAULT_MODEL_THREADS,
   DEFAULT_N_EIGVECS,
+  DEFAULT_NEWTON_TOL,
   DEFAULT_NLEVELS,
+  DEFAULT_OPT_INITIAL_ANGLE,
+  DEFAULT_OPT_MAX_ITERATIONS,
+  DEFAULT_OPT_TOLERANCE,
   DEFAULT_REFINE_ROUNDS,
+  OPTIMAL_STARTS,
   FluxConfig,
   KreissConfig,
+  OptimalConfig,
   PlotConfig,
   PseudomodeConfig,
   RunConfig,
 )
 from .kreiss import DEFAULT_AXIS_POINTS, DEFAULT_OFFAXIS_X, DEFAULT_OFFAXIS_Y
 from .operator import DEFAULT_TIMESTEP
-from .pipeline import flux_run, kreiss_run, plot_run, pseudomode_run, run_pipeline
+from .pipeline import (
+  flux_run,
+  kreiss_run,
+  optimal_run,
+  plot_run,
+  pseudomode_run,
+  run_pipeline,
+)
 from .pseudospectrum import DEFAULT_MODE_TOL
 from .resolution import DEFAULT_RESOLUTION_CUTOFF
 from .sampling import (
@@ -275,6 +291,71 @@ def _add_flux_arguments(parser: argparse.ArgumentParser) -> None:
                   help='Case identifier for metadata tracking.')
 
 
+def _add_optimal_arguments(parser: argparse.ArgumentParser) -> None:
+  target = parser.add_argument_group('objective')
+  target.add_argument('--target-tau', type=float, required=True,
+                      help='Time at which the perturbation energy is maximised, in Alfven '
+                           'times from the deck. Rounded to a whole number of --advance-dt '
+                           'steps; the time reached is recorded.')
+  target.add_argument('--amplitude', type=float, required=True,
+                      help='Size of the initial perturbation in the scaled L2 norm. The '
+                           'linear limit is amplitude -> 0.')
+  target.add_argument('--advance-dt', type=float, required=True,
+                      help='Timestep of the nonlinear backward-Euler advance [s]. Fixed; '
+                           'it never adapts, so every evaluation takes the same steps.')
+
+  ascent = parser.add_argument_group('ascent')
+  ascent.add_argument('--max-iterations', type=int, default=DEFAULT_OPT_MAX_ITERATIONS,
+                      help=f'Gradient evaluations at most (default {DEFAULT_OPT_MAX_ITERATIONS}); '
+                           f'each costs one adjoint run plus at least one forward run.')
+  ascent.add_argument('--tolerance', type=float, default=DEFAULT_OPT_TOLERANCE,
+                      help=f'Stop when |g_t|/|g|, the sine of the angle between the control '
+                           f'and its gradient, falls below this '
+                           f'(default {DEFAULT_OPT_TOLERANCE:g}).')
+  ascent.add_argument('--initial-angle', type=float, default=DEFAULT_OPT_INITIAL_ANGLE,
+                      help=f'First rotation on the sphere of initial conditions [rad] '
+                           f'(default {DEFAULT_OPT_INITIAL_ANGLE:g}); adapted after each step.')
+  ascent.add_argument('--start', choices=OPTIMAL_STARTS, default='linear',
+                      help='Start from the linear optimal of the same steps (default) or '
+                           'from a random control.')
+  ascent.add_argument('--random-seed', type=int, default=None,
+                      help='Seed of the random start (default 0); only with --start random.')
+  ascent.add_argument('--steepest', action='store_true',
+                      help='Plain steepest ascent instead of conjugate directions.')
+
+  model = parser.add_argument_group('nonlinear model')
+  model.add_argument('--equilibrium', type=str, default=DEFAULT_EQUILIBRIUM,
+                     help=f'Restart file holding the full unperturbed state (default '
+                          f'{DEFAULT_EQUILIBRIUM}, written by the export run).')
+  model.add_argument('--xml-file', type=str, default='',
+                     help='XML preconditioner definition (default: oft_in.xml beside the deck).')
+  model.add_argument('--newton-tol', type=float, default=DEFAULT_NEWTON_TOL,
+                     help=f'Absolute Newton tolerance of every step '
+                          f'(default {DEFAULT_NEWTON_TOL:g}).')
+  model.add_argument('--model-threads', type=int, default=DEFAULT_MODEL_THREADS,
+                     help=f'OpenMP threads of the in-process model (default '
+                          f'{DEFAULT_MODEL_THREADS}). The run is one process, so this is '
+                          f'its core count.')
+
+  op = parser.add_argument_group('operator')
+  op.add_argument('--jacobian', type=str, default='./lin_ops.h5',
+                  help='HDF5 file holding the /jacobian matrix; its deck builds the model.')
+  op.add_argument('--massmat', type=str, default='./mass_mat.h5',
+                  help='HDF5 file holding the /massmat matrix.')
+  op.add_argument('--timestep', type=float, default=None,
+                  help='Timestep of the implicit solve that produced the '
+                       'Jacobian; it must equal dt in the input deck.')
+  op.add_argument('--cache-dir', type=str, default='.',
+                  help='Directory holding the generator and Schur caches. The control '
+                       'space needs the Schur vectors.')
+  op.add_argument('--output-dir', type=str, default='optimal',
+                  help='Directory optimal.json, the arrays and the seed restarts go to.')
+  op.add_argument('--run-tag', type=str, default='',
+                  help='Batch-level run identifier for metadata tracking.')
+  op.add_argument('--case-tag', type=str, default='',
+                  help='Case identifier for metadata tracking.')
+
+
 def _add_plot_arguments(parser: argparse.ArgumentParser) -> None:
   parser.add_argument('--output-dir', type=str, default='pseudospectrum',
                       help='Directory holding a finished run to render.')
@@ -311,7 +392,10 @@ def build_parser() -> argparse.ArgumentParser:
   flux = sub.add_parser(
     'flux', help='Initial conditions that maximise reconnected flux at given times.')
   _add_flux_arguments(flux)
-  for compute in (run, pseudomode, kreiss, flux):
+  optimal = sub.add_parser(
+    'optimal', help='Nonlinear initial condition that maximises energy growth.')
+  _add_optimal_arguments(optimal)
+  for compute in (run, pseudomode, kreiss, flux, optimal):
     _add_subspace_arguments(compute)
   return parser
 
@@ -462,6 +546,37 @@ def flux_config_from_args(args: argparse.Namespace) -> FluxConfig:
     all_modes=all_modes)
 
 
+def optimal_config_from_args(args: argparse.Namespace) -> OptimalConfig:
+  """Resolve parsed arguments into an `OptimalConfig`."""
+  stiffmat, cutoff, all_modes = _subspace_args(args)
+  if args.random_seed is not None and args.start != 'random':
+    raise ValueError('--random-seed only seeds --start random, so it would have no effect')
+  return OptimalConfig(
+    target_tau=args.target_tau,
+    amplitude=args.amplitude,
+    advance_dt=args.advance_dt,
+    max_iterations=args.max_iterations,
+    tolerance=args.tolerance,
+    initial_angle=args.initial_angle,
+    start=args.start,
+    random_seed=0 if args.random_seed is None else args.random_seed,
+    conjugate=not args.steepest,
+    newton_tol=args.newton_tol,
+    model_threads=args.model_threads,
+    equilibrium=args.equilibrium,
+    xml_file=args.xml_file,
+    jacobian=args.jacobian,
+    massmat=args.massmat,
+    cache_dir=args.cache_dir,
+    output_dir=args.output_dir,
+    timestep=DEFAULT_TIMESTEP if args.timestep is None else args.timestep,
+    stiffmat=stiffmat,
+    resolution_cutoff=cutoff,
+    all_modes=all_modes,
+    run_tag=args.run_tag,
+    case_tag=args.case_tag)
+
+
 def main(argv: list[str] | None = None) -> None:
   """CLI entry point."""
   args = parse_args(argv)
@@ -473,5 +588,7 @@ def main(argv: list[str] | None = None) -> None:
     kreiss_run(kreiss_config_from_args(args))
   elif args.command == 'flux':
     flux_run(flux_config_from_args(args))
+  elif args.command == 'optimal':
+    optimal_run(optimal_config_from_args(args))
   else:
     run_pipeline(run_config_from_args(args))

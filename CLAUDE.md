@@ -24,6 +24,7 @@ uv run nonmodal run --help                       # sample a pseudospectrum
 uv run nonmodal plot --help                      # render a finished run
 uv run nonmodal kreiss --help                    # bound the Kreiss constant
 uv run nonmodal flux --help                      # flux-optimal initial conditions
+uv run nonmodal optimal --help                   # nonlinear energy-optimal initial conditions
 uv run python -m nonmodal --help                 # equivalent
 ```
 
@@ -134,9 +135,11 @@ no caches, which is why `run` also saves `pseudo_eigvals.npy` for the overlay.
 | `resolution.py` | exported Laplacian `/stiffmat`, per-mode per-field wavenumbers, `ztrevc` |
 | `subspace.py` | restriction to resolved modes: `ztrsen` reorder, conjugate closure, record |
 | `flux.py` | sheet-flux observable, one-step adjoint optimal seeds, gain curve, predictions |
+| `optimal.py` | nonlinear energy-optimal ICs: discrete adjoint, objective, linear start, sphere CG |
+| `dynamics.py` | the in-process 2D xMHD model (OFT fork's `XMHD2D`) as a `Dynamics`; imported lazily |
 | `io.py` | run metadata, flat sample IO |
-| `config.py` | frozen `RunConfig` / `PlotConfig` / `PseudomodeConfig` / `KreissConfig` |
-| `pipeline.py` | `run_pipeline`, `plot_run`, `pseudomode_run`, `kreiss_run` |
+| `config.py` | frozen `RunConfig` / `PlotConfig` / `PseudomodeConfig` / `KreissConfig` / `FluxConfig` / `OptimalConfig` |
+| `pipeline.py` | `run_pipeline`, `plot_run`, `pseudomode_run`, `kreiss_run`, `flux_run`, `optimal_run` |
 | `cli.py` | argparse subcommands; the only module touching `Namespace` |
 
 `examples/pseudospectra_intro.ipynb` is the runnable front door. It imports the test
@@ -347,6 +350,27 @@ appear there as filenames — but its functions are still named for what they do
   lower interpolation error than uniform at equal budget on `west0479`, roughly a wash
   on nearly-normal matrices. Contour-targeted weighting was tried and measured *worse*
   in every case, so it was dropped — do not re-add it without evidence.
+
+- **`nonmodal optimal` runs OFT in-process, from the `nonmodal-optimal` fork branch.**
+  `OpenFUSIONToolkit.MUG.XMHD2D` (wrapper `src/python/wrappers/xmhd_2d_f.F90`) must be
+  on `PYTHONPATH`; on feynman the build is `/mnt/homes_global/swf2112/OFT_opt/build_opt/
+  python`. `dynamics.py` imports it lazily, so nothing else needs OFT, and mypy ignores
+  it. The model checks that its global numbering equals the export's `lg` before use.
+- **The adjoint is exact only because the Jacobian is.** On 2026-11-17 the viscous
+  density derivative in `build_approx_jacobian` (Cartesian) was off by 1.6e-4 with
+  flow; it is fixed on `nonmodal-optimal` (and only there), and the fork's test
+  `test_xmhd2d_python.py` guards it. Real-model gradients then match finite
+  differences to ~1e-5. An OFT build without the fix gives ~1e-4 gradient errors:
+  still an ascent direction, but the stationarity residual stalls near that level.
+  The cylindrical branch has the same pattern and is unfixed and untested.
+- **The objective subtracts a baseline run.** The Harris equilibrium is not steady
+  (its kinetic energy rises from zero in a few steps), so `G` uses `u(T) - u_base(T)`,
+  not `u(T) - u_eq`. The mass Jacobian is assembled at the equilibrium: the builder
+  divides by density, so assembling at `u = 0` gives NaN.
+- **Optimal seeds are unit-norm perturbations,** like flux seeds:
+  `init_rst_pert=T, init_rst_scale=<amplitude>` reproduces the optimised run. Checked
+  on 10x3z: the `harris_sheet` executable gives the same `G` to 6 digits, with the same
+  Newton/GMRES iteration counts as the wrapper.
 
 ## Testing approach
 
