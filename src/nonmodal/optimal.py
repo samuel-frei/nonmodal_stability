@@ -32,6 +32,7 @@ a check of the whole chain.
 * `Dynamics` -- what a time-advance model must provide; `AdvanceFailed` when it cannot.
 * `discrete_adjoint` -- `dE/du_0` from a stored trajectory.
 * `EnergyGrowth` -- the objective and its gradient on the control sphere.
+* `state_floor` -- an admissibility check keeping positive fields away from zero.
 * `subspace_basis` -- a real `N`-orthonormal basis of a (resolved) Schur subspace.
 * `linear_optimal` -- the backward-Euler linear optimal in that basis.
 * `maximise` -- the optimisation loop.
@@ -122,6 +123,9 @@ class EnergyGrowth:
   `kept` lists the global indices the norm acts on (the reduced fields, without
   boundary rows); `norm_matrix` is `N` on those, and `basis` is `X`, also on
   those, with `X^T N X = I`. The baseline run from `equilibrium` is made once.
+  `admissible`, if given, inspects every trajectory and returns a reason to reject
+  it (or None); a rejected run raises `AdvanceFailed`, so the search treats it like
+  a run the model could not take.
   """
 
   def __init__(
@@ -134,6 +138,7 @@ class EnergyGrowth:
     basis: NDArray[np.float64],
     amplitude: float,
     log: Callable[[str], None] = print,
+    admissible: Callable[[NDArray[np.float64]], str | None] | None = None,
   ) -> None:
     if nsteps < 1:
       raise ValueError('nsteps must be >= 1')
@@ -149,6 +154,7 @@ class EnergyGrowth:
     self.basis = np.asarray(basis, dtype=np.float64)
     self.amplitude = float(amplitude)
     self.log = log
+    self.admissible = admissible
     self.forward_runs = 0
     self.adjoint_runs = 0
     baseline = dynamics.advance(self.equilibrium, self.nsteps)
@@ -175,6 +181,10 @@ class EnergyGrowth:
     """One forward run from `u_eq + d(a)`."""
     trajectory = self.dynamics.advance(self.equilibrium + self.perturbation(control), self.nsteps)
     self.forward_runs += 1
+    if self.admissible is not None:
+      reason = self.admissible(trajectory)
+      if reason is not None:
+        raise AdvanceFailed(f'inadmissible run: {reason}')
     difference = trajectory[:, self.kept] - self.baseline
     curve = self.energy(difference) / self.amplitude**2
     return Evaluation(control=np.asarray(control, dtype=np.float64).copy(),
@@ -213,6 +223,35 @@ def subspace_basis(
       f'set is not conjugate-closed, so it has no real invariant basis')
   q = np.ascontiguousarray(left[:, :rank])
   return q, np.asarray(to_basis(q), dtype=np.float64)
+
+
+def state_floor(
+  equilibrium: NDArray[np.float64],
+  blocks: dict[str, slice],
+  fraction: float,
+) -> Callable[[NDArray[np.float64]], str | None]:
+  """Reject runs where a field drops below `fraction` of its equilibrium minimum.
+
+  For positive fields (density, temperature): a large perturbation can drive them
+  towards zero, where the model's 1/n terms make growth unphysical or the solve
+  fail. The check covers every state of the run, not only the initial one.
+  """
+  if not 0.0 < fraction < 1.0:
+    raise ValueError(f'floor fraction must be in (0, 1), got {fraction}')
+  floors = {name: fraction * float(equilibrium[sl].min()) for name, sl in blocks.items()}
+  for name, floor in floors.items():
+    if floor <= 0.0:
+      raise ValueError(f'{name} is not positive at equilibrium, so it cannot have a floor')
+
+  def check(trajectory: NDArray[np.float64]) -> str | None:
+    for name, sl in blocks.items():
+      low = float(trajectory[:, sl].min())
+      if low < floors[name]:
+        step = int(np.unravel_index(np.argmin(trajectory[:, sl]), trajectory[:, sl].shape)[0])
+        return f'min {name} {low:.4g} < floor {floors[name]:.4g} at step {step}'
+    return None
+
+  return check
 
 
 @dataclass(frozen=True)

@@ -21,6 +21,7 @@ from nonmodal.optimal import (
   discrete_adjoint,
   linear_optimal,
   maximise,
+  state_floor,
   subspace_basis,
 )
 
@@ -234,3 +235,32 @@ def test_a_failed_trial_is_a_rejected_step_not_a_crash() -> None:
                     initial_angle=1.0, log=messages.append)
   assert any('advance failed' in m for m in messages)
   assert result.best.gain > result.start.gain
+
+
+def test_state_floor_rejects_runs_that_dip_below_it() -> None:
+  eq = np.array([1.0, 2.0, 5.0, 6.0])
+  check = state_floor(eq, {'n': slice(0, 2), 'T': slice(2, 4)}, 0.5)
+  fine = np.array([eq, eq * 0.9])
+  assert check(fine) is None
+  low = np.array([eq, [1.0, 0.4, 5.0, 6.0]])
+  reason = check(low)
+  assert reason is not None and 'min n' in reason and 'step 1' in reason
+  with pytest.raises(ValueError, match='not positive'):
+    state_floor(np.array([0.0, 1.0]), {'n': slice(0, 2)}, 0.5)
+
+
+def test_an_inadmissible_run_is_a_rejected_trial() -> None:
+  model, kept, factor, objective = _setup(coupling=0.8, forcing=0.5, amplitude=0.8)
+  start = np.random.default_rng(6).standard_normal(objective.dimension)
+  first = objective.evaluate(start * objective.amplitude / np.linalg.norm(start))
+  # Admit only runs starting near the first one: a 1 rad rotation moves the initial
+  # state ~0.8 and is rejected; the backed-off rotations are admitted.
+  origin = first.trajectory[0]
+  objective.admissible = (
+    lambda traj: None if np.linalg.norm(traj[0] - origin) <= 0.3 else 'moved too far')
+  messages: list[str] = []
+  result = maximise(objective, start, max_iterations=4, tolerance=1e-12,
+                    initial_angle=1.0, log=messages.append)
+  assert any('inadmissible run' in m for m in messages)
+  assert np.linalg.norm(result.best.trajectory[0] - origin) <= 0.3
+  assert result.best.gain > first.gain

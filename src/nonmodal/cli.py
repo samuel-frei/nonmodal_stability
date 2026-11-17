@@ -322,6 +322,11 @@ def _add_optimal_arguments(parser: argparse.ArgumentParser) -> None:
                       help='Seed of the random start (default 0); only with --start random.')
   ascent.add_argument('--steepest', action='store_true',
                       help='Plain steepest ascent instead of conjugate directions.')
+  ascent.add_argument('--state-floor', type=float, default=0.0,
+                      help='Reject any run in which density or temperature falls below this '
+                           'fraction of its equilibrium minimum, at any step (default 0, off). '
+                           'Large amplitudes can otherwise drive the low-density wings '
+                           'towards vacuum.')
 
   model = parser.add_argument_group('nonlinear model')
   model.add_argument('--equilibrium', type=str, default=DEFAULT_EQUILIBRIUM,
@@ -561,6 +566,7 @@ def optimal_config_from_args(args: argparse.Namespace) -> OptimalConfig:
     start=args.start,
     random_seed=0 if args.random_seed is None else args.random_seed,
     conjugate=not args.steepest,
+    state_floor=args.state_floor,
     newton_tol=args.newton_tol,
     model_threads=args.model_threads,
     equilibrium=args.equilibrium,

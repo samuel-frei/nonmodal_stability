@@ -248,6 +248,8 @@ class OptimalConfig:
   random_seed: int = 0
   #: Polak-Ribiere conjugate directions; False is plain steepest ascent.
   conjugate: bool = True
+  #: Reject runs where n or T falls below this fraction of its equilibrium minimum; 0 = off.
+  state_floor: float = 0.0
   #: Absolute Newton tolerance of every step.
   newton_tol: float = DEFAULT_NEWTON_TOL
   #: OpenMP threads of the model (it runs in this process).
@@ -282,6 +284,8 @@ class OptimalConfig:
       raise ValueError('initial-angle must be in (0, pi/2]')
     if self.start not in OPTIMAL_STARTS:
       raise ValueError(f'start must be one of {OPTIMAL_STARTS}')
+    if not 0.0 <= self.state_floor < 1.0:
+      raise ValueError('state-floor must be in [0, 1)')
     if self.newton_tol <= 0.0:
       raise ValueError('newton-tol must be positive')
     if self.model_threads < 1:

@@ -356,6 +356,7 @@ def test_optimal_defaults_are_fully_resolved() -> None:
   assert config.tolerance == pytest.approx(DEFAULT_OPT_TOLERANCE)
   assert config.initial_angle == pytest.approx(DEFAULT_OPT_INITIAL_ANGLE)
   assert (config.start, config.random_seed, config.conjugate) == ('linear', 0, True)
+  assert config.state_floor == 0.0
   assert config.newton_tol == pytest.approx(DEFAULT_NEWTON_TOL)
   assert config.model_threads == DEFAULT_MODEL_THREADS
   assert (config.equilibrium, config.xml_file) == (DEFAULT_EQUILIBRIUM, '')
@@ -366,14 +367,15 @@ def test_optimal_defaults_are_fully_resolved() -> None:
 def test_every_optimal_flag_reaches_its_field() -> None:
   config = _optimal(
     '--max-iterations', '7', '--tolerance', '1e-4', '--initial-angle', '0.2',
-    '--start', 'random', '--random-seed', '3', '--steepest', '--newton-tol', '1e-7',
+    '--start', 'random', '--random-seed', '3', '--steepest', '--state-floor', '0.5',
+    '--newton-tol', '1e-7',
     '--model-threads', '4', '--equilibrium', 'eq.rst', '--xml-file', 'x.xml',
     '--jacobian', 'j.h5', '--massmat', 'm.h5', '--timestep', '2e-7', '--cache-dir', 'cache',
     '--output-dir', 'out', '--run-tag', 'r', '--case-tag', 'c',
     '--stiffmat', 's.h5', '--resolution-cutoff', '0.2')
   assert (config.max_iterations, config.tolerance, config.initial_angle) == (7, 1e-4, 0.2)
   assert (config.start, config.random_seed, config.conjugate) == ('random', 3, False)
-  assert (config.newton_tol, config.model_threads) == (1e-7, 4)
+  assert (config.state_floor, config.newton_tol, config.model_threads) == (0.5, 1e-7, 4)
   assert (config.equilibrium, config.xml_file) == ('eq.rst', 'x.xml')
   assert (config.jacobian, config.massmat, config.timestep) == ('j.h5', 'm.h5', 2e-7)
   assert (config.cache_dir, config.output_dir) == ('cache', 'out')
@@ -392,6 +394,7 @@ def test_every_optimal_flag_reaches_its_field() -> None:
     (['--tolerance', '0'], 'tolerance must be positive'),
     (['--initial-angle', '2'], r'initial-angle must be in \(0, pi/2\]'),
     (['--newton-tol', '0'], 'newton-tol must be positive'),
+    (['--state-floor', '1'], r'state-floor must be in \[0, 1\)'),
     (['--model-threads', '0'], 'model-threads must be >= 1'),
   ],
 )

@@ -211,6 +211,12 @@ model forward, then the exact discrete adjoint of its backward-Euler Newton step
 slope). It starts from the linear optimal of the same steps, which it reduces to as
 `A -> 0`.
 
+At large amplitude the search can drive the low-density wings towards vacuum,
+where the `1/n` terms make growth unphysical and Newton solves start to fail
+(seen on 20x6z at A = 1). `--state-floor f` rejects any run in which density or
+temperature drops below `f` times its equilibrium minimum at any step; it is off by
+default because the right floor is a physics choice.
+
 The model runs in-process through the Python interface on the `nonmodal-optimal`
 branch of the OFT fork (`OpenFUSIONToolkit.MUG.XMHD2D`), built from the deck beside
 the Jacobian. Put the build's `python/` directory on `PYTHONPATH`. `--advance-dt`

@@ -30,7 +30,7 @@ from .config import (
   PseudomodeConfig,
   RunConfig,
 )
-from .fields import build_reduction_mapping, write_restart_modes
+from .fields import FIELD_BLOCK_COUNT, FIELD_NAMES, build_reduction_mapping, write_restart_modes
 from .flux import (
   adjoint_vector,
   flux_gain_curve,
@@ -62,7 +62,7 @@ from .operator import (
   spectrum_from_schur,
   write_eigenmode_restarts,
 )
-from .optimal import EnergyGrowth, linear_optimal, maximise, subspace_basis
+from .optimal import EnergyGrowth, linear_optimal, maximise, state_floor, subspace_basis
 from .plotting import (
   _normalize_html_name,
   _split_plot_output_names,
@@ -469,8 +469,16 @@ def optimal_run(config: OptimalConfig) -> dict[str, Any]:
     xml_file=config.xml_file or None, layout_jacobian=config.jacobian)
   equilibrium = dynamics.load_restart(config.equilibrium)
   kept = np.flatnonzero(keep_global)
+  admissible = None
+  if config.state_floor > 0.0:
+    block = dynamics.size // FIELD_BLOCK_COUNT
+    positive = {'n': FIELD_NAMES.index('U_n'), 'T': FIELD_NAMES.index('U_T')}
+    admissible = state_floor(
+      equilibrium, {name: slice(i * block, (i + 1) * block) for name, i in positive.items()},
+      config.state_floor)
   objective = EnergyGrowth(dynamics, equilibrium, nsteps, kept, norm_sparse, basis,
-                           config.amplitude, log=lambda m: print(m, flush=True))
+                           config.amplitude, log=lambda m: print(m, flush=True),
+                           admissible=admissible)
   print(f'baseline: {nsteps} steps in {dynamics.advance_seconds:.1f} s', flush=True)
 
   if config.start == 'linear':
@@ -527,6 +535,7 @@ def optimal_run(config: OptimalConfig) -> dict[str, Any]:
     'target_s': float(target_s),
     'nsteps': int(nsteps),
     'amplitude': float(config.amplitude),
+    'state_floor': float(config.state_floor),
     'start': config.start,
     'linear_gain': linear.gain,
     'linear_second_gain': linear.second_gain,
