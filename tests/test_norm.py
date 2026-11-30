@@ -19,6 +19,8 @@ from nonmodal.norm import (
   L2_COEFFICIENTS,
   SCALED_L2_TAG,
   Norm,
+  block_cholesky,
+  diagonal_blocks,
   field_scale_vector,
   norm_matrix,
   scaled_l2_norm,
@@ -102,6 +104,31 @@ def test_a_non_self_adjoint_operator_stays_non_normal_in_the_n_norm(tmp_path) ->
 
 
 # --- the weighted operator and the maps ------------------------------------
+
+
+def test_block_cholesky_equals_the_dense_factor_of_a_block_diagonal_matrix() -> None:
+  blocks = [_graded_mass(7), 3.0 * _graded_mass(5), _graded_mass(9) / 7.0]
+  matrix = sparse.block_diag(blocks, format='csr')
+  assert diagonal_blocks(matrix) == [(0, 7), (7, 12), (12, 21)]
+  dense = scipy.linalg.cholesky(matrix.toarray(), lower=False)
+  np.testing.assert_allclose(block_cholesky(matrix), dense, rtol=1e-13, atol=1e-15)
+
+
+def test_a_coupled_matrix_is_one_block() -> None:
+  matrix = sparse.csr_array(_graded_mass(10))
+  assert diagonal_blocks(matrix) == [(0, 10)]
+  dense = scipy.linalg.cholesky(_graded_mass(10), lower=False)
+  np.testing.assert_allclose(block_cholesky(matrix), dense, rtol=1e-13)
+
+
+def test_a_far_coupling_merges_the_blocks_it_spans() -> None:
+  """An entry linking rows 1 and 8 forces one block over 0..8, even though 2..7 look separate."""
+  mass = sparse.block_diag([_graded_mass(3), _graded_mass(6), _graded_mass(2)], format='lil')
+  mass[1, 8] = mass[8, 1] = 0.01
+  matrix = sparse.csr_array(mass)
+  assert diagonal_blocks(matrix) == [(0, 9), (9, 11)]
+  dense = scipy.linalg.cholesky(matrix.toarray(), lower=False)
+  np.testing.assert_allclose(block_cholesky(matrix), dense, rtol=1e-12, atol=1e-15)
 
 
 def test_weighted_operator_matches_the_dense_definition() -> None:

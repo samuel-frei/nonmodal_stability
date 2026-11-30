@@ -166,6 +166,40 @@ def scaled_l2_matrix(
   return norm_matrix(mass.csr_rep, per_field, layout, keep_global), per_field
 
 
+def diagonal_blocks(matrix: Any) -> list[tuple[int, int]]:
+  """The finest contiguous diagonal blocks `[start, stop)` of a symmetric sparse matrix.
+
+  A block ends after row `i` when no entry in rows `0..i` reaches past column
+  `i`. For `N` these are the field blocks, since the reduction keeps each
+  field's rows together and no entry couples two fields.
+  """
+  csr = sparse.csr_array(matrix)
+  n = csr.shape[0]
+  reach = np.arange(n)
+  rows = np.repeat(np.arange(n), np.diff(csr.indptr))
+  np.maximum.at(reach, rows, csr.indices)
+  ends = np.flatnonzero(np.maximum.accumulate(reach) == np.arange(n)) + 1
+  return list(zip(np.concatenate(([0], ends[:-1])).tolist(), ends.tolist(), strict=True))
+
+
+def block_cholesky(matrix: Any) -> NDArray[np.float64]:
+  """Dense upper Cholesky factor `R` of a symmetric positive definite sparse matrix, block by block.
+
+  The factor of a block-diagonal matrix is the block-diagonal of the blocks'
+  factors, so this equals one dense Cholesky of the whole matrix. Factoring
+  ~n/5 blocks costs ~1/25 of the flops, and keeps each call far from the
+  threaded-`dpotrf` crash in OpenBLAS 0.3.31 (SkylakeX kernels): it segfaults
+  for `n / sqrt(threads)` above ~10.8k, n = 32040 at 7 threads, and may
+  corrupt results silently just below that.
+  """
+  csr = sparse.csr_array(matrix)
+  factor = np.zeros(csr.shape, dtype=np.float64)
+  for start, stop in diagonal_blocks(csr):
+    block = csr[start:stop, start:stop].toarray()
+    factor[start:stop, start:stop] = scipy.linalg.cholesky(block, lower=False)
+  return factor
+
+
 def scaled_l2_norm(
   jacobian_path: str,
   massmat_path: str,
@@ -176,7 +210,7 @@ def scaled_l2_norm(
   Cheap next to the factorisation it feeds, so it is rebuilt rather than cached.
   """
   matrix, per_field = scaled_l2_matrix(jacobian_path, massmat_path, keep_global)
-  factor = np.asarray(scipy.linalg.cholesky(matrix.toarray(), lower=False), dtype=np.float64)
+  factor = block_cholesky(matrix)
 
   return Norm(
     name='scaled-L2',

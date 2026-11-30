@@ -322,6 +322,14 @@ appear there as filenames — but its functions are still named for what they do
   lower bound, so the result is never an overestimate. The off-axis grid can miss
   a peak narrower than its spacing. The guide's 2-D multi-start L-BFGS was dropped
   for this; do not reintroduce it without a case where the checks fail.
+- **OpenBLAS 0.3.31's threaded lower Cholesky crashes on large matrices.** scipy's and
+  numpy's bundled OpenBLAS (SkylakeX kernels) segfault in `dpotrf_L_parallel ->
+  dsyrk_thread_LN -> dgemm_otcopy` once `n / sqrt(threads)` exceeds ~10.8k (n = 32040 at
+  7 threads; 37500 at 14 passes), and may give wrong values just below that. Upstream
+  OpenBLAS issue #6224, fixed after 0.3.31. scipy 1.18 sends `cholesky(lower=False)` down
+  that path. So `scaled_l2_norm` factors `N` block by block (`block_cholesky`): its field
+  blocks are ~n/5, far from the threshold. Do not go back to one dense Cholesky of `N`
+  while this OpenBLAS is in the venv.
 - **Thread pinning makes the Schur factorisation single-threaded.** `__init__.py`
   sets `OMP/MKL/OPENBLAS_NUM_THREADS=1` unless already set, which is right for the
   fork pool but makes a 10500 complex Schur factorisation take ~an hour. Raising
