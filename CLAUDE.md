@@ -2,6 +2,32 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Document the work as you go — required
+
+The project's record is the Obsidian vault at
+`~/Desktop/research/nonmodal_analysis/obsidian/` (`Home.md` is the entry point). Keep it
+current **steadily, during the work, not at the end of a session**:
+
+- **Read first.** At the start of a session read `Home.md`, the relevant section MOC,
+  `5 Log/Open questions.md` and `5 Log/Working agreements.md`.
+- **Record as it happens.** Each result, decision, job submission, failure or change of
+  plan goes into its note in the same step as the work:
+  - science → the section notes (e.g. `6 Marginal S-Pm scan/`);
+  - methods → `3 Pseudospectrum workflow/`;
+  - runs, Slurm and incidents → `7 Compute and operations/` (runbook, run log);
+  - a dated line in `5 Log/Timeline.md`;
+  - loose ends in `5 Log/Open questions.md`, ticked off when closed.
+- **Algorithms explicit.** Numbered steps with equations, the library/LAPACK routine,
+  cost, threading, caching and checks. When code changes a method, update its algorithm
+  note (e.g. `Schur factorisation algorithms`) in the same session.
+- **Plots.** Make plots wherever applicable, show them, and embed them in the note
+  (`attachments/`, `![[name.png]]`).
+- **Keep it true.** Fix or mark superseded any statement that later work contradicts
+  (e.g. "uncommitted" after a commit, a disproved hypothesis). Update `updated:` in the
+  frontmatter. Link with `[[wikilinks]]`, and update links when notes move.
+- **Before ending a turn** that ran jobs, changed code or produced results, check that the
+  vault reflects it.
+
 ## What this is
 
 `nonmodal` computes **nonmodal (pseudospectral) stability diagnostics** for reduced
