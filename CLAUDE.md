@@ -246,8 +246,10 @@ appear there as filenames — but its functions are still named for what they do
   Jacobian by `eta(2)`; older builds, including every Apr 2026 export, do not. The
   mass block must match or psi dynamics are wrong by a factor `eta` per step.
   `psi_mass_scale` projects the Jacobian's psi-psi block onto the mass matrix:
-  that ratio is ~1 for old exports and ~`1/eta` (~1070 here) for new ones, and
-  anything near neither raises. The deck name cannot decide this: a fork build
+  that ratio is ~1 for old exports and ~`1/eta` for new ones (`eta` in m^2/s:
+  ~1.4e-3 for the scan's decks, eta ~ 740; S160_Pm10 20x6z logs 0.001419), and
+  anything near neither raises. The two candidates coincide when `eta` ~ 1 m^2/s,
+  so the test cannot tell them apart there. The deck name cannot decide this: a fork build
   from Aug 2026 already read `&harris_sheet_options` with the unscaled code. A
   scalar `eta` is only valid for a single-region mesh; OFT stores it per region.
 - **Thread pinning must stay at the top of `__init__.py`**, above every import.
@@ -352,7 +354,8 @@ appear there as filenames — but its functions are still named for what they do
   numpy's bundled OpenBLAS (SkylakeX kernels) segfault in `dpotrf_L_parallel ->
   dsyrk_thread_LN -> dgemm_otcopy` once `n / sqrt(threads)` exceeds ~10.8k (n = 32040 at
   7 threads; 37500 at 14 passes), and may give wrong values just below that. Upstream
-  OpenBLAS issue #6224, fixed after 0.3.31. scipy 1.18 sends `cholesky(lower=False)` down
+  OpenBLAS issue #6224, fixed by PR #6235 (commit 89c9659, merged 2026-11-10,
+  milestone 0.3.35); the venv's 0.3.31 builds lack it. scipy 1.18 sends `cholesky(lower=False)` down
   that path. So `scaled_l2_norm` factors `N` block by block (`block_cholesky`): its field
   blocks are ~n/5, far from the threshold. Do not go back to one dense Cholesky of `N`
   while this OpenBLAS is in the venv.
